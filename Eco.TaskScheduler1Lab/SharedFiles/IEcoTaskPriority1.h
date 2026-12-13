@@ -38,6 +38,11 @@ typedef struct IEcoTaskPriority1VTbl {
 
     /* IEcoTaskPriority1 */
 
+    int16_t (ECOCALLMETHOD *SetDeadline)(/* in */ IEcoTaskPriority1Ptr_t me, /* in */ uint32_t deadlineMs);
+    int16_t (ECOCALLMETHOD *GetDeadline)(/* in */ IEcoTaskPriority1Ptr_t me, /* out */ uint32_t* pDeadlineMs);
+    int16_t (ECOCALLMETHOD *SetPeriod)(/* in */ IEcoTaskPriority1Ptr_t me, /* in */ uint32_t periodMs);
+    int16_t (ECOCALLMETHOD *GetPeriod)(/* in */ IEcoTaskPriority1Ptr_t me, /* out */ uint32_t* pPeriodMs);
+
 } IEcoTaskPriority1VTbl, *IEcoTaskPriority1VTblPtr;
 
 interface IEcoTaskPriority1 {

@@ -5,5 +5,4 @@ qemu-system-aarch64 \
   -serial stdio \
   -d guest_errors,unimp -D qemu.log \
   -trace enable=2835_mbox* \
-  -display gtk
-
+  -display gtk 

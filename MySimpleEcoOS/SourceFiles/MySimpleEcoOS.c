@@ -36,6 +36,30 @@
 #include "IdEcoMutex1Lab.h"
 #include "IdEcoSemaphore1Lab.h"
 #include "DefEcoIPCCMailbox1BCM283x.h"
+#include "IEcoTaskPriority1.h"
+
+#define TASK1_PERIOD_MS     3000
+#define TASK1_DEADLINE_MS   1000
+#define TASK1_WORK_MS       900
+
+#define TASK2_PERIOD_MS     7000
+#define TASK2_DEADLINE_MS   4500
+#define TASK2_WORK_MS       2500
+
+#define TASK3_PERIOD_MS     12000
+#define TASK3_DEADLINE_MS   11500
+#define TASK3_WORK_MS       2800
+
+#define ECO_STRINGIFY_INNER(value) #value
+#define ECO_STRINGIFY(value) ECO_STRINGIFY_INNER(value)
+#define TASK1_RUN_LABEL "Task 1 (T=" ECO_STRINGIFY(TASK1_PERIOD_MS) ", D=" ECO_STRINGIFY(TASK1_DEADLINE_MS) ") : RUN "
+#define TASK1_WAIT_LABEL "Task 1 (T=" ECO_STRINGIFY(TASK1_PERIOD_MS) ", D=" ECO_STRINGIFY(TASK1_DEADLINE_MS) ") : WAIT"
+#define TASK2_RUN_LABEL "Task 2 (T=" ECO_STRINGIFY(TASK2_PERIOD_MS) ", D=" ECO_STRINGIFY(TASK2_DEADLINE_MS) ") : RUN "
+#define TASK2_WAIT_LABEL "Task 2 (T=" ECO_STRINGIFY(TASK2_PERIOD_MS) ", D=" ECO_STRINGIFY(TASK2_DEADLINE_MS) ") : WAIT"
+#define TASK3_RUN_LABEL "Task 3 (T=" ECO_STRINGIFY(TASK3_PERIOD_MS) ", D=" ECO_STRINGIFY(TASK3_DEADLINE_MS) ") : RUN "
+#define TASK3_WAIT_LABEL "Task 3 (T=" ECO_STRINGIFY(TASK3_PERIOD_MS) ", D=" ECO_STRINGIFY(TASK3_DEADLINE_MS) ") : WAIT"
+
+static char_t g_dmsLegend[] = "DMS: lower D = higher priority; graph: 100ms/cell, color=task; stops at edge";
 
 /* Начало свободного участка памяти */
 extern char_t __heap_start__;
@@ -52,6 +76,41 @@ IEcoIPCCMailbox1* g_pIMailbox = 0;
 
 char_t g_strTask[2] = {0};
 
+IEcoTask1* g_pITask1 = 0;
+IEcoTask1* g_pITask2 = 0;
+IEcoTask1* g_pITask3 = 0;
+
+volatile uint16_t g_timelineX = 0;
+
+void DoCpuWork(uint32_t workMs, char_t taskChar, uint16_t rowY, byte_t color) {
+    uint64_t accumulatedUs = 0;
+    uint64_t targetUs = (uint64_t)workMs * 1000ULL;
+    uint64_t lastTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
+    uint64_t stepUs = 0;
+    char_t buf[2] = { taskChar, 0 };
+
+    while (accumulatedUs < targetUs) {
+        uint64_t now = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
+        uint64_t delta = now - lastTime;
+        lastTime = now;
+
+        /* Если дельта < 5 мс, значит задача не была вытеснена — засчитываем работу */
+        if (delta < 5000ULL) {
+            accumulatedUs += delta;
+            stepUs += delta;
+        }
+
+        /* Каждые 100 мс чистого времени рисуем символ на временной шкале */
+        if (stepUs >= 100000ULL) {
+            stepUs = 0;
+            if (g_timelineX < 78) {
+                g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, g_timelineX, rowY, color, buf, 1);
+                g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, g_timelineX, 11, color, buf, 1);
+                g_timelineX++;
+            }
+        }
+    }
+}
 
 void TimerHandler(void) {
     g_pIMutex->pVTbl->Lock(g_pIMutex);
@@ -89,44 +148,50 @@ void printProgress() {
 }
 
 void Task1() {
-    uint64_t currentTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
-    uint64_t endTime = currentTime +  5000000ul;
-    uint64_t changeTime = currentTime;
-    g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 0, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, "1", 1);
-    while ( endTime >= currentTime) {
-        if (changeTime >= currentTime) {
-            printProgress();
-            changeTime += 50000ul;
+    while (1) {
+        uint64_t startUs = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
+        g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 14, CHARACTER_ATTRIBUTE_FORE_COLOR_LIGHT_RED, TASK1_RUN_LABEL, (uint16_t)(sizeof(TASK1_RUN_LABEL) - 1U));
+
+        DoCpuWork(TASK1_WORK_MS, '1', 7, CHARACTER_ATTRIBUTE_FORE_COLOR_LIGHT_RED);
+
+        g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 14, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, TASK1_WAIT_LABEL, (uint16_t)(sizeof(TASK1_WAIT_LABEL) - 1U));
+
+        uint64_t elapsedMs = (g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer) - startUs) / 1000ULL;
+        if (elapsedMs < TASK1_PERIOD_MS) {
+            g_pITask1->pVTbl->Delay(g_pITask1, (double_t)(TASK1_PERIOD_MS - elapsedMs));
         }
-        currentTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
     }
 }
 
 void Task2() {
-    uint64_t currentTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
-    uint64_t endTime = currentTime +  5000000ul;
-    uint64_t changeTime = currentTime;
-    g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 0, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, "2", 1);
-    while ( endTime >= currentTime) {
-        if (changeTime >= currentTime) {
-            printProgress();
-            changeTime += 50000ul;
+    while (1) {
+        uint64_t startUs = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
+        g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 15, CHARACTER_ATTRIBUTE_FORE_COLOR_LIGHT_GREEN, TASK2_RUN_LABEL, (uint16_t)(sizeof(TASK2_RUN_LABEL) - 1U));
+
+        DoCpuWork(TASK2_WORK_MS, '2', 8, CHARACTER_ATTRIBUTE_FORE_COLOR_LIGHT_GREEN);
+
+        g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 15, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, TASK2_WAIT_LABEL, (uint16_t)(sizeof(TASK2_WAIT_LABEL) - 1U));
+
+        uint64_t elapsedMs = (g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer) - startUs) / 1000ULL;
+        if (elapsedMs < TASK2_PERIOD_MS) {
+            g_pITask2->pVTbl->Delay(g_pITask2, (double_t)(TASK2_PERIOD_MS - elapsedMs));
         }
-        currentTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
     }
 }
 
 void Task3() {
-    uint64_t currentTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
-    uint64_t endTime = currentTime +  5000000ul;
-    uint64_t changeTime = currentTime;
-    g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 0, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, "3", 1);
-    while ( endTime >= currentTime) {
-        if (changeTime >= currentTime) {
-            printProgress();
-            changeTime += 50000ul;
+    while (1) {
+        uint64_t startUs = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
+        g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 16, CHARACTER_ATTRIBUTE_FORE_COLOR_YELLOW, TASK3_RUN_LABEL, (uint16_t)(sizeof(TASK3_RUN_LABEL) - 1U));
+
+        DoCpuWork(TASK3_WORK_MS, '3', 9, CHARACTER_ATTRIBUTE_FORE_COLOR_YELLOW);
+
+        g_pIVideo->pVTbl->WriteString(g_pIVideo, 0, 0, 0, 16, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, TASK3_WAIT_LABEL, (uint16_t)(sizeof(TASK3_WAIT_LABEL) - 1U));
+
+        uint64_t elapsedMs = (g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer) - startUs) / 1000ULL;
+        if (elapsedMs < TASK3_PERIOD_MS) {
+            g_pITask3->pVTbl->Delay(g_pITask3, (double_t)(TASK3_PERIOD_MS - elapsedMs));
         }
-        currentTime = g_pISysTimer->pVTbl->get_SingleTimerCounter(g_pISysTimer);
     }
 }
 
@@ -182,7 +247,6 @@ int16_t EcoMain(IEcoUnknown* pIUnk) {
     IEcoTask1* pITask3 = 0;
     /* Указатель на интерфейс для работы c буфером кадров видеоустройства */
     IEcoVFB1* pIVFB = 0;
-    ECO_VFB_1_SCREEN_MODE xScreenMode = {0};
     IEcoVBIOS1Video* pIVideo = 0;
     /* Указатель на интерфейс для работы c системным таймером */
     IEcoSystemTimer1* pISysTimer = 0;
@@ -232,15 +296,18 @@ int16_t EcoMain(IEcoUnknown* pIUnk) {
     }
 
     /* Получение интерфейса управления памятью */
-    pIBus->pVTbl->QueryComponent(pIBus, &CID_EcoMemoryManager1, 0, &IID_IEcoMemoryManager1, (void**) &pIMemMgr);
+    result = pIBus->pVTbl->QueryComponent(pIBus, &CID_EcoMemoryManager1, 0, &IID_IEcoMemoryManager1, (void**) &pIMemMgr);
     //pIBus->pVTbl->QueryComponent(pIBus, &CID_EcoMemoryManager1Lab, 0, &IID_IEcoMemoryManager1, (void**) &pIMemMgr);
     if (result != 0 || pIMemMgr == 0) {
         /* Возврат в случае ошибки */
-        return result;
+        goto Release;
     }
 
     /* Выделение области памяти 512 КБ */
-    pIMemMgr->pVTbl->Init(pIMemMgr, &__heap_start__, 0x080000);
+    result = pIMemMgr->pVTbl->Init(pIMemMgr, &__heap_start__, 0x080000);
+    if (result != 0) {
+        goto Release;
+    }
 
     /* Получение интерфейса для работы с виртуальной памятью */
     result = pIMemMgr->pVTbl->QueryInterface(pIMemMgr, &IID_IEcoVirtualMemory1, (void**)&pIVrtMem);
@@ -298,12 +365,54 @@ int16_t EcoMain(IEcoUnknown* pIUnk) {
     }
 
     /* Инициализация */
-    pIScheduler->pVTbl->InitWith(pIScheduler, pIBus, &__heap_start__+0x090000, 0x080000);
+    result = pIScheduler->pVTbl->InitWith(pIScheduler, pIBus, &__heap_start__+0x090000, 0x080000);
+    if (result != 0) {
+        goto Release;
+    }
+
+    IEcoTaskPriority1* pIPriority = 0;
 
     /* Создание статических задач */
-    pIScheduler->pVTbl->NewTask(pIScheduler, Task1, 0, 0x100, &pITask1);
-    pIScheduler->pVTbl->NewTask(pIScheduler, Task2, 0, 0x100, &pITask2);
-    pIScheduler->pVTbl->NewTask(pIScheduler, Task3, 0, 0x100, &pITask3);
+    result = pIScheduler->pVTbl->NewTask(pIScheduler, Task1, 0, 0x100, &pITask1);
+    if (result != 0 || pITask1 == 0) {
+        goto Release;
+    }
+    result = pIScheduler->pVTbl->NewTask(pIScheduler, Task2, 0, 0x100, &pITask2);
+    if (result != 0 || pITask2 == 0) {
+        goto Release;
+    }
+    result = pIScheduler->pVTbl->NewTask(pIScheduler, Task3, 0, 0x100, &pITask3);
+    if (result != 0 || pITask3 == 0) {
+        goto Release;
+    }
+
+    g_pITask1 = pITask1;
+    g_pITask2 = pITask2;
+    g_pITask3 = pITask3;
+
+    /* Настройка параметров DMS для Task 1 (высший приоритет: D=1000) */
+    if (pITask1->pVTbl->QueryInterface(pITask1, &IID_IEcoTaskPriority1, (void**)&pIPriority) == 0 && pIPriority != 0) {
+        pIPriority->pVTbl->SetDeadline(pIPriority, TASK1_DEADLINE_MS);
+        pIPriority->pVTbl->SetPeriod(pIPriority, TASK1_PERIOD_MS);
+        pIPriority->pVTbl->Release(pIPriority);
+        pIPriority = 0;
+    }
+
+    /* Настройка параметров DMS для Task 2 (средний приоритет: D=4500) */
+    if (pITask2->pVTbl->QueryInterface(pITask2, &IID_IEcoTaskPriority1, (void**)&pIPriority) == 0 && pIPriority != 0) {
+        pIPriority->pVTbl->SetDeadline(pIPriority, TASK2_DEADLINE_MS);
+        pIPriority->pVTbl->SetPeriod(pIPriority, TASK2_PERIOD_MS);
+        pIPriority->pVTbl->Release(pIPriority);
+        pIPriority = 0;
+    }
+
+    /* Настройка параметров DMS для Task 3 (низший приоритет: D=11500) */
+    if (pITask3->pVTbl->QueryInterface(pITask3, &IID_IEcoTaskPriority1, (void**)&pIPriority) == 0 && pIPriority != 0) {
+        pIPriority->pVTbl->SetDeadline(pIPriority, TASK3_DEADLINE_MS);
+        pIPriority->pVTbl->SetPeriod(pIPriority, TASK3_PERIOD_MS);
+        pIPriority->pVTbl->Release(pIPriority);
+        pIPriority = 0;
+    }
 
     /* Получение интерфейса для работы с мьютекс */
     result = pIBus->pVTbl->QueryComponent(pIBus, &CID_EcoMutex1Lab, 0, &IID_IEcoMutex1, (void**) &g_pIMutex);
@@ -346,9 +455,9 @@ int16_t EcoMain(IEcoUnknown* pIUnk) {
         goto Release;
     }
 
-    pITimer->pVTbl->set_Interval(pITimer, 100000);
-    pITimer->pVTbl->set_IrqHandler(pITimer, TimerHandler);
-    pITimer->pVTbl->Start(pITimer);
+    // pITimer->pVTbl->set_Interval(pITimer, 100000);
+    // pITimer->pVTbl->set_IrqHandler(pITimer, TimerHandler);
+    // pITimer->pVTbl->Start(pITimer);
 
     /* Получение интерфейса для работы с видео сервисами VBF */
     result = pIBus->pVTbl->QueryComponent(pIBus, &CID_EcoVFB1, 0, &IID_IEcoVFB1, (void**) &pIVFB);
@@ -358,12 +467,16 @@ int16_t EcoMain(IEcoUnknown* pIUnk) {
         goto Release;
     }
 
-    /* Получение информации о текущем режиме экрана */
-    /* Смена разрешения экрана на 1280x720 через почтовый ящик */
-    SetScreenResolution(1280, 720);
-    result = pIVFB->pVTbl->get_Mode(pIVFB, &xScreenMode);
-    pIVFB->pVTbl->Create(pIVFB, 0, 0, xScreenMode.Width, xScreenMode.Height);
+    /* Используем базовое разрешение, поддерживаемое QEMU Raspberry Pi */
+    SetScreenResolution(640, 480);
+    result = pIVFB->pVTbl->Create(pIVFB, 0, 0, 640, 480);
+    if (result != 0) {
+        goto Release;
+    }
     result = pIVFB->pVTbl->QueryInterface(pIVFB, &IID_IEcoVBIOS1Video, (void**) &pIVideo);
+    if (result != 0 || pIVideo == 0) {
+        goto Release;
+    }
 
     pIVideo->pVTbl->WriteString(pIVideo, 0, 0, 4, 5, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, strHello, 13);
 
@@ -378,12 +491,7 @@ int16_t EcoMain(IEcoUnknown* pIUnk) {
     /* Вывод 4 строки "Привет Мир!" */
     pIVideo->pVTbl->WriteString(pIVideo, 0, 0, 4, 4, CHARACTER_ATTRIBUTE_FORE_COLOR_GREEN, "\xcf\xf0\xe8\xe2\xe5\xf2\x20\xcc\xe8\xf0\x21", 11);
     pIVideo->pVTbl->WriteString(pIVideo, 0, 0, 4, 5, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, strHello, 13);
-
-    /* Возврат разрешения экрана на 640x480 через почтовый ящик */
-    SetScreenResolution(640, 480);
-    result = pIVFB->pVTbl->get_Mode(pIVFB, &xScreenMode);
-    pIVFB->pVTbl->Create(pIVFB, 0, 0, xScreenMode.Width, xScreenMode.Height);
-
+    pIVideo->pVTbl->WriteString(pIVideo, 0, 0, 0, 12, CHARACTER_ATTRIBUTE_FORE_COLOR_WHITTE, g_dmsLegend, (uint16_t)(sizeof(g_dmsLegend) - 1U));
     g_pIVideo = pIVideo;
     pIScheduler->pVTbl->Start(pIScheduler);
 
